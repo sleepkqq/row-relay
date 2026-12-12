@@ -42,4 +42,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "RowRelay $(cat VERSION)" --notes "Offline --check-config validation, structured bounded diagnostics and drain-aware operational readiness; at-least-once delivery and the fenced/managed delivery contract are unchanged. Container image — $IMAGE. See README and docs."
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "RowRelay $(cat VERSION)" --notes "Skip empty cursor work and share PgQue maintenance across streams on the same connection URL. Cancel stalled Kafka writes on quorum loss and retain unconfirmed batches for replay. Container image — $IMAGE. See README and docs."

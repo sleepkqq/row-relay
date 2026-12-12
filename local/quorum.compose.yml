@@ -17,7 +17,7 @@ x-quorum-environment: &quorum-environment
   KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
 
 x-quorum-node: &quorum-node
-  image: apache/kafka-native:4.3.0@sha256:169febaaa11b212435605b25f0654bd5aa6c07ed09d9efd61ae40c52d514c3a7
+  image: apache/kafka-native:4.4.0@sha256:11fde816adf384402de9f3e57aeaf2c3722ba0671610247817688d07441714b4
   mem_limit: 768m
   cpus: 2
 

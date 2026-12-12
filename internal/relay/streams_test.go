@@ -140,3 +140,29 @@ func TestRunStreamsActivityBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestMaintenanceDoesNotBlockOtherTickersOrRetryInABurst(t *testing.T) {
+	due := time.Now()
+	schedule := &maintenanceSchedule{next: due}
+	calls := 0
+	unexpected := func() error { t.Fatal("duplicate database maintenance"); return nil }
+	if err := schedule.runIfDue(due.Add(-time.Nanosecond), unexpected); err != nil {
+		t.Fatal(err)
+	}
+	err := schedule.runIfDue(due, func() error {
+		calls++
+		if err := schedule.runIfDue(due.Add(maintenanceInterval), unexpected); err != nil {
+			t.Fatal(err)
+		}
+		return context.DeadlineExceeded
+	})
+	if err != context.DeadlineExceeded {
+		t.Fatal("maintenance failure not reported", err)
+	}
+	if err = schedule.runIfDue(due.Add(time.Second), unexpected); err != nil {
+		t.Fatal(err)
+	}
+	if err = schedule.runIfDue(due.Add(maintenanceInterval), func() error { calls++; return nil }); err != nil || calls != 2 {
+		t.Fatal("next maintenance did not run", err, calls)
+	}
+}

@@ -2,7 +2,7 @@
 
 This is a disposable **Linux / cgroup v2** lab, separate from existing services.
 It requires Go, Make, Docker Compose, Git, and Python 3 (standard library only).
-It uses PostgreSQL 18.4 and Kafka Native 4.3.0 pinned by image digest. Ports bind
+It uses PostgreSQL 18.6 and Kafka Native 4.4.0 pinned by image digest. Ports bind
 only to loopback: PostgreSQL `25432`, Kafka `29092`. The `lab` credentials are
 public disposable fixture credentials, not deployment defaults.
 
@@ -38,7 +38,7 @@ make lab-up # restore the native broker before resource screening
 ```
 
 Run this while no benchmark is active: switching modes recreates the disposable
-Kafka service. The auth override uses pinned **Kafka JVM 4.3.0**, a separate
+Kafka service. The auth override uses pinned **Kafka JVM 4.4.0**, a separate
 loopback TLS/SCRAM listener on `29095`, and the existing plaintext loopback/admin
 and internal listeners. PostgreSQL is retained. The test creates a temporary
 SCRAM-SHA-512 principal, grants only its exact topic/transactional-ID ACLs, and
@@ -71,8 +71,10 @@ original IDs/keys/bytes through Kafka's final high watermark. Killed fixture
 nodes are restarted on test exit. Switching profiles recreates the disposable
 Kafka service: run only when no benchmark is active.
 
-The fixture is implemented but its first execution is pending completion of the
-two-hour single-broker soak. It is not yet evidence of a passed quorum gate.
+Both the fenced and managed profiles exercise this sequence. After the second
+failure, a three-second context deadline must interrupt the blocked publisher
+within the test's ten-second bound. The pending source batch must survive
+until the recovering publisher delivers it and observes an empty next step.
 
 ## Measure one case
 

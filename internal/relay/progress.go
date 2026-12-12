@@ -81,7 +81,16 @@ func (r *Runner) publish(ctx context.Context, records []*kgo.Record) error {
 			return errors.New("begin Kafka transaction failed")
 		}
 	}
-	if err := r.kafka.ProduceSync(ctx, records...).FirstErr(); err != nil {
+	// An in-flight idempotent write can outlive both its context and the
+	// delivery timeout under quorum loss. Discard that producer before
+	// releasing ownership; the next owner must replay the pending snapshot.
+	stop := context.AfterFunc(ctx, r.closeProducer)
+	err := r.kafka.ProduceSync(ctx, records...).FirstErr()
+	if !stop() {
+		r.closeProducer()
+		return ctx.Err()
+	}
+	if err != nil {
 		return errors.New("Kafka batch acknowledgement failed")
 	}
 	if r.config.DeliveryMode != "managed" {

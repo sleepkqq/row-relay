@@ -48,6 +48,15 @@ still need work; managed-provider installation rights remain unverified.
   [17-case report](../docs/results/2026-09-19-local-screening.md).
 - [x] Fix the 5,000 events/s cleanup maintenance timeout; retain failed-run logs,
   inspect query plans, and regression-test multi-chunk retention safety.
+- [x] Skip cursor setup for an empty visibility query while validating real
+  NULL and empty payloads. Share database maintenance across matching stream
+  URLs while retaining per-queue ticks and separate rotation transactions.
+- [x] Verify quorum-loss recovery for both delivery profiles on the
+  [three-broker fixture](../local/README.md#separate-quorum-fault-fixture).
+  The initial integration run timed out in ProduceSync. Closing the stalled
+  producer on cancellation preserved the pending batch through broker recovery.
+- [x] Check the updated container, SASL/TLS and prepared Protobuf delivery
+  against PostgreSQL 18.6, Kafka 4.4.0 and Apicurio 3.4.0 with a JVM consumer.
 
 ## Later milestones
 

@@ -18,6 +18,12 @@ import (
 )
 
 func TestKafkaQuorumLossPreservesSourceAndRecovers(t *testing.T) {
+	for _, mode := range []string{"fenced", "managed"} {
+		t.Run(mode, func(t *testing.T) { testQuorumRecovery(t, mode) })
+	}
+}
+
+func testQuorumRecovery(t *testing.T, mode string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	brokers := []string{lab.Broker, "127.0.0.1:29093", "127.0.0.1:29094"}
@@ -100,6 +106,8 @@ func TestKafkaQuorumLossPreservesSourceAndRecovers(t *testing.T) {
 	defer reader.Close()
 	config := e.Config()
 	config.OutboxStream, config.Brokers = "events", brokers
+	config.DeliveryMode = mode
+	config.ManagedTakeover = mode == "managed"
 	var queue string
 	if err := e.DB.QueryRow(ctx, "SELECT 'rowrelay_outbox.' || epoch::text FROM rowrelay_outbox.stream WHERE name='events'").Scan(&queue); err != nil {
 		t.Fatal(err)
@@ -177,9 +185,13 @@ func TestKafkaQuorumLossPreservesSourceAndRecovers(t *testing.T) {
 	}
 	docker("kill", second) // One node cannot satisfy data min-ISR or controller quorum.
 	enqueue(3)
+	started := time.Now()
 	failure, stop := context.WithTimeout(ctx, 3*time.Second)
 	_, _, err = r.Step(failure)
 	stop()
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("publisher remained blocked after cancellation: %s", elapsed)
+	}
 	if err == nil {
 		t.Fatal("source advanced without Kafka quorum")
 	}

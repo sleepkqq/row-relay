@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -151,15 +152,17 @@ func decodeChange(payload []byte) (Change, error) {
 }
 
 type Runner struct {
-	config       Config
-	db           *pgx.Conn
-	kafka        *kgo.Client
-	epoch        string
-	queue        string
-	lockID       int64
-	failed       bool
-	lastProgress time.Time
-	schemaIDs    map[string]uint32
+	config        Config
+	db            *pgx.Conn
+	kafka         *kgo.Client
+	producerClose sync.Once
+	epoch         string
+	queue         string
+	lockID        int64
+	failed        bool
+	lastProgress  time.Time
+	schemaIDs     map[string]uint32
+	maintenance   *maintenanceSchedule
 }
 
 func Open(ctx context.Context, c Config) (*Runner, error) {
@@ -266,10 +269,14 @@ func newProducer(c Config, transactionID string) (*kgo.Client, error) {
 	return client, nil
 }
 
-func (r *Runner) Close() {
+func (r *Runner) closeProducer() {
 	if r.kafka != nil {
-		r.kafka.Close()
+		r.producerClose.Do(r.kafka.Close)
 	}
+}
+
+func (r *Runner) Close() {
+	r.closeProducer()
 	if r.db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -329,13 +336,28 @@ func (r *Runner) step(ctx context.Context, onActivity func()) (count int, advanc
 	activity()
 	// Bound cursor fetches by both count and source bytes. A closed FETCH lets us
 	// refresh the actual ownership session between slow Kafka chunks.
-	var maxBytes int64
-	if err = r.db.QueryRow(ctx, "SELECT coalesce(max(octet_length(ev_data)),0) FROM ("+sql+") AS events", pgx.QueryExecModeExec).Scan(&maxBytes); err != nil {
+	var maxBytes *int64
+	if err = r.db.QueryRow(ctx, "SELECT max(coalesce(octet_length(ev_data),0)) FROM ("+sql+") AS events", pgx.QueryExecModeExec).Scan(&maxBytes); err != nil {
 		return 0, false, wrapOperation(opSourceFetch, err)
 	}
 	activity()
+	finishBatch := func() (int, bool, error) {
+		if err := r.acknowledge(ctx, *batchID); err != nil {
+			return count, true, wrapOperation(opSourceAck, err)
+		}
+		if progressDue {
+			activity()
+			return count, true, r.publishProgress(ctx, boundary)
+		}
+		return count, true, nil
+	}
+	// Only the empty snapshot has a NULL maximum. A NULL or empty payload
+	// in a real event still goes through the decoder and blocks the ACK.
+	if maxBytes == nil {
+		return finishBatch()
+	}
 	// ponytail: a single large row reduces every fetch; size-aware paging if measured throughput requires it.
-	fetchCount := min(int64(r.config.Batch), max(int64(1), int64(r.config.BatchBytes)/max(int64(1), maxBytes)))
+	fetchCount := min(int64(r.config.Batch), max(int64(1), int64(r.config.BatchBytes)/max(int64(1), *maxBytes)))
 	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return 0, false, wrapOperation(opSourceFetch, err)
@@ -448,14 +470,7 @@ func (r *Runner) step(ctx context.Context, onActivity func()) (count int, advanc
 		return 0, false, err
 	}
 	activity()
-	if err = r.acknowledge(ctx, *batchID); err != nil {
-		return count, true, wrapOperation(opSourceAck, err)
-	}
-	if progressDue {
-		activity()
-		err = r.publishProgress(ctx, boundary)
-	}
-	return count, true, err
+	return finishBatch()
 }
 
 // Run uses a separate connection for ticks/maintenance so large snapshot batches
@@ -521,7 +536,10 @@ func (r *Runner) maintain(ctx context.Context) error {
 	}()
 	ticker := time.NewTicker(r.config.Poll)
 	defer ticker.Stop()
-	lastMaintenance := time.Now()
+	schedule := r.maintenance
+	if schedule == nil {
+		schedule = newMaintenanceSchedule()
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -529,13 +547,15 @@ func (r *Runner) maintain(ctx context.Context) error {
 		case <-ticker.C:
 			callCtx, cancel := context.WithTimeout(ctx, r.config.Timeout)
 			_, err = db.Exec(callCtx, "SELECT pgque.ticker($1)", r.queue)
-			if err == nil && time.Since(lastMaintenance) >= 10*time.Second {
-				_, err = db.Exec(callCtx, "SELECT pgque.maint()")
-				if err == nil {
+			if err == nil {
+				err = schedule.runIfDue(time.Now(), func() error {
+					if _, err := db.Exec(callCtx, "SELECT pgque.maint()"); err != nil {
+						return err
+					}
 					// Separate transaction: rotation steps must not share a snapshot.
-					_, err = db.Exec(callCtx, "SELECT pgque.maint_rotate_tables_step2()")
-				}
-				lastMaintenance = time.Now()
+					_, err := db.Exec(callCtx, "SELECT pgque.maint_rotate_tables_step2()")
+					return err
+				})
 			}
 			cancel()
 			if err != nil {

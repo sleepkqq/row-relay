@@ -82,7 +82,7 @@ rotation, and SASL mechanisms other than SCRAM-SHA-512 are not implemented.
 The local benchmark uses plaintext. TLS/SCRAM workload costs and authentication
 against the intended broker/ACL configuration require separate verification.
 `make lab-auth-up integration-auth` verifies the real TLS/SCRAM and exact
-topic/transactional-ID ACL path against pinned Kafka JVM 4.3.0; see the
+topic/transactional-ID ACL path against pinned Kafka JVM 4.4.0; see the
 [auth lab runbook](../local/README.md#tlsscram-and-acl-acceptance).
 
 ## Optional operational probes
@@ -253,3 +253,11 @@ cannot write business rows, change source epochs or drop queues. Existing
 installation-owner credentials are not a substitute for running this role split
 in the intended managed PostgreSQL environment; that provider's installation
 rights remain to be checked.
+
+### Multi-stream maintenance
+
+Each acquired queue keeps its own ticker. Within a process, streams configured
+with the same database URL share one ten-second schedule for database-wide
+PgQue maintenance. Other tickers continue while an owner runs maintenance.
+Rotation steps still use separate transactions. Another process can run its
+own maintenance. A failure goes through the owning stream's normal retry path.
