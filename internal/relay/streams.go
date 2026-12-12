@@ -113,6 +113,31 @@ func LoadStreams(reader io.Reader, base Config, lookup func(string) (string, boo
 	return streams, nil
 }
 
+// Maintenance scans the whole database. Queue tickers must never wait for
+// another stream's rotation, including when its owner is being replaced.
+type maintenanceSchedule struct {
+	mu   sync.Mutex
+	next time.Time
+}
+
+const maintenanceInterval = 10 * time.Second
+
+func newMaintenanceSchedule() *maintenanceSchedule {
+	return &maintenanceSchedule{next: time.Now().Add(maintenanceInterval)}
+}
+
+func (m *maintenanceSchedule) runIfDue(now time.Time, run func() error) error {
+	if !m.mu.TryLock() {
+		return nil
+	}
+	defer m.mu.Unlock()
+	if now.Before(m.next) {
+		return nil
+	}
+	m.next = now.Add(maintenanceInterval)
+	return run()
+}
+
 // RunStreams uses one bounded producer per independently owned stream and
 // capped reopen backoff per stream. A failed stream never advances its source.
 // report is serialized; nil reports a completed source step (including idle),
@@ -163,7 +188,13 @@ func RunStreamsActivity(ctx context.Context, streams []Stream, report func(strin
 			activity(name)
 		}
 	}
+	schedules := make(map[string]*maintenanceSchedule)
 	for _, stream := range streams {
+		schedule := schedules[stream.Config.DatabaseURL]
+		if schedule == nil {
+			schedule = newMaintenanceSchedule()
+			schedules[stream.Config.DatabaseURL] = schedule
+		}
 		workers.Go(func() {
 			backoff := time.Second
 			for ctx.Err() == nil {
@@ -172,6 +203,7 @@ func RunStreamsActivity(ctx context.Context, streams []Stream, report func(strin
 				runner, err := Open(openCtx, stream.Config)
 				cancel()
 				if err == nil {
+					runner.maintenance = schedule
 					err = runner.RunObservedActivity(ctx, func() { notify(stream.Name, nil) }, func() { touch(stream.Name) })
 					if ctx.Err() == nil {
 						notify(stream.Name, err)

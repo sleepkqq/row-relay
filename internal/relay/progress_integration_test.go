@@ -300,3 +300,53 @@ func TestClosedProgressCannotPassPoisonOrExternalTicker(t *testing.T) {
 		})
 	}
 }
+
+func TestEmptySnapshotPublishesProgressButEmptyPayloadBlocksAck(t *testing.T) {
+	for _, raw := range []any{nil, ""} {
+		t.Run(fmt.Sprintf("%T", raw), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			e, err := lab.New(ctx, "pgque")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.Close()
+			cfg := e.Config()
+			cfg.DeliveryMode, cfg.ManagedInvalidation, cfg.ProgressInterval = "managed", true, time.Nanosecond
+			r, err := relay.Open(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			tick := func() {
+				t.Helper()
+				if _, err := e.DB.Exec(ctx, "SELECT pgque.force_next_tick('rowrelay'); SELECT pgque.ticker('rowrelay')"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			highWater := func() int64 {
+				t.Helper()
+				offsets, err := kadm.NewClient(e.Kafka).ListEndOffsets(ctx, e.Name)
+				if err != nil || offsets[e.Name][0].Err != nil {
+					t.Fatal("read end offset", err)
+				}
+				return offsets[e.Name][0].Offset
+			}
+			tick()
+			if count, advanced, err := r.Step(ctx); err != nil || !advanced || count != 0 || highWater() != 1 {
+				t.Fatal("empty snapshot must publish one closed boundary", count, advanced, err)
+			}
+			if _, err = e.DB.Exec(ctx, "SELECT pgque.insert_event('rowrelay','rowrelay',$1)", raw); err != nil {
+				t.Fatal(err)
+			}
+			tick()
+			if _, advanced, err := r.Step(ctx); err == nil || advanced {
+				t.Fatal("invalid payload must stop delivery", advanced, err)
+			}
+			var pending bool
+			if err = e.DB.QueryRow(ctx, "SELECT sub_batch IS NOT NULL FROM pgque.subscription").Scan(&pending); err != nil || !pending || highWater() != 1 {
+				t.Fatal("poison was acknowledged or certified", err)
+			}
+		})
+	}
+}

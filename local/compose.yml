@@ -2,7 +2,7 @@ name: rowrelay-lab
 
 services:
   postgres:
-    image: postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+    image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
     mem_limit: 768m
     cpus: 2
     environment:
@@ -30,7 +30,7 @@ services:
       retries: 30
 
   kafka:
-    image: apache/kafka-native:4.3.0@sha256:169febaaa11b212435605b25f0654bd5aa6c07ed09d9efd61ae40c52d514c3a7
+    image: apache/kafka-native:4.4.0@sha256:11fde816adf384402de9f3e57aeaf2c3722ba0671610247817688d07441714b4
     mem_limit: 768m
     cpus: 2
     ports:

@@ -75,7 +75,10 @@ stronger broker-fenced tests below.
 3. Validate source mode/route. Create a Kafka producer with transactional ID
    `rowrelay-<persistent-source-epoch>`. Initialize its producer ID under source
    ownership, fencing its predecessor before reading work.
-4. Read complete PgQue snapshot membership through a read-only cursor. The maximum
+4. Probe the complete PgQue visibility query before opening a cursor. When no
+   rows are visible, proceed to the same ownership check, source ACK and optional
+   progress publication. A real row with a NULL or zero-length payload still goes
+   through the decoder. For nonempty batches use a read-only cursor. The maximum
    source record size bounds each fetch by count and bytes. Close each FETCH result
    before publishing and execute a source-session query before every Kafka chunk;
    resetting a Go timer alone would not renew PostgreSQL ownership. Each bounded Kafka
@@ -93,12 +96,14 @@ change and are not new measurements of its cost. A disconnected
 former owner cannot reconnect to ACK; a live but manually unlocked connection
 also fails the ownership check.
 
-A failed step makes the Runner terminal. Its Kafka client is closed, not reused
-to recover a producer epoch without source ownership. The supervisor reacquires
-the source lock before creating a new producer. Reopen delay is at most five
-seconds; default abandoned idle-session expiry is about 35 seconds. This is not
-a recovery SLA: unavailable infrastructure, active blocked SQL and source poison
-can delay recovery.
+A failed step makes the Runner terminal. An idempotent write can keep
+waiting for an acknowledgement after its deadline if the cluster loses
+quorum. Cancellation closes that producer while the source session is
+still held. A batch with an uncertain result stays pending. The supervisor
+reacquires the source lock before creating a new producer. Reopen delay is
+at most five seconds. The default abandoned idle-session expiry is about
+35 seconds. Unavailable infrastructure, blocked SQL and poison records can
+extend recovery.
 
 ## Commit boundaries
 
